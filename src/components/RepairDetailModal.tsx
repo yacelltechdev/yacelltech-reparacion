@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Repair } from "@/lib/types";
+import { canRemoveAdditionalCharge } from "@/lib/additional-charge-permissions";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -32,6 +33,7 @@ function getTotalCosto(repair: Repair) {
 export default function RepairDetailModal({ repair: initialRepair, onClose }: { repair: Repair; onClose: () => void }) {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
+  const canRemoveCargo = canRemoveAdditionalCharge(user?.role);
   const [repair, setRepair] = useState<Repair>(initialRepair);
   const [addingCargo, setAddingCargo] = useState(false);
   const [cargoDesc, setCargoDesc] = useState("");
@@ -137,14 +139,29 @@ export default function RepairDetailModal({ repair: initialRepair, onClose }: { 
     setChangingStatus(false);
   };
 
+  const saveCargos = async (cargos: NonNullable<Repair["cargosAdicionales"]>) => {
+    try {
+      const res = await fetch(`/api/repairs/${repair.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cargosAdicionales: cargos })
+      });
+      if (!res.ok) {
+        const result = await res.json().catch(() => ({}));
+        toast.error(result.error || "No se pudieron guardar los cargos adicionales.");
+        return false;
+      }
+      setRepair({ ...repair, cargosAdicionales: cargos });
+      return true;
+    } catch {
+      toast.error("No se pudieron guardar los cargos adicionales.");
+      return false;
+    }
+  };
+
   const handleDeleteCargo = async (id: number) => {
-    const updatedCargos = (repair.cargosAdicionales || []).filter(c => c.id !== id);
-    await fetch(`/api/repairs/${repair.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cargosAdicionales: updatedCargos })
-    });
-    setRepair({ ...repair, cargosAdicionales: updatedCargos });
+    if (!canRemoveCargo) return;
+    await saveCargos((repair.cargosAdicionales || []).filter(c => c.id !== id));
   };
 
   const handleSaveEditCargo = async (id: number) => {
@@ -152,12 +169,7 @@ export default function RepairDetailModal({ repair: initialRepair, onClose }: { 
     const updatedCargos = (repair.cargosAdicionales || []).map(c =>
       c.id === id ? { ...c, desc: editCargoDesc.trim(), monto: Number(editCargoMonto) } : c
     );
-    await fetch(`/api/repairs/${repair.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cargosAdicionales: updatedCargos })
-    });
-    setRepair({ ...repair, cargosAdicionales: updatedCargos });
+    if (!await saveCargos(updatedCargos)) return;
     setEditingCargoId(null);
   };
 
@@ -167,13 +179,7 @@ export default function RepairDetailModal({ repair: initialRepair, onClose }: { 
     const nuevoCargo = { id: Date.now(), desc: cargoDesc.trim(), monto: Number(cargoMonto) };
     const updatedCargos = [...(repair.cargosAdicionales || []), nuevoCargo];
 
-    await fetch(`/api/repairs/${repair.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cargosAdicionales: updatedCargos })
-    });
-
-    setRepair({ ...repair, cargosAdicionales: updatedCargos });
+    if (!await saveCargos(updatedCargos)) return;
     setCargoDesc("");
     setCargoMonto("");
     setAddingCargo(false);
@@ -325,7 +331,9 @@ export default function RepairDetailModal({ repair: initialRepair, onClose }: { 
                             {!repair.status.includes("Despachado") && (
                               <div className="flex gap-1">
                                 <button onClick={() => { setEditingCargoId(c.id); setEditCargoDesc(c.desc); setEditCargoMonto(String(c.monto)); }} className="text-emerald-600 hover:text-emerald-800"><Pencil className="h-3 w-3" /></button>
-                                <button onClick={() => handleDeleteCargo(c.id)} className="text-red-400 hover:text-red-600"><Trash2 className="h-3 w-3" /></button>
+                                {canRemoveCargo && (
+                                  <button type="button" aria-label="Quitar cargo adicional" onClick={() => handleDeleteCargo(c.id)} className="text-red-400 hover:text-red-600"><Trash2 className="h-3 w-3" /></button>
+                                )}
                               </div>
                             )}
                           </div>

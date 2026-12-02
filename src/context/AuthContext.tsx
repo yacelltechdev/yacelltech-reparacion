@@ -5,7 +5,7 @@ import { User } from '@/lib/types';
 interface AuthContextType {
   user: User | null;
   login: (username: string, role: string) => void;
-  logout: () => void;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -24,7 +24,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('yacell_auth', JSON.stringify(u));
   };
 
-  const logout = () => {
+  const logout = async () => {
+    try {
+      await fetch('/api/auth/login', { method: 'DELETE', keepalive: true });
+    } catch {
+      // Cerrar la sesión local aun si no hay conexión.
+    }
     setUser(null);
     localStorage.removeItem('yacell_auth');
   };

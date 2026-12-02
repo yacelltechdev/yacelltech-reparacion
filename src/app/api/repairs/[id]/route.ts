@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/db';
 import { nowRD } from '@/lib/date';
+import { canRemoveAdditionalCharge, removesAdditionalCharge } from '@/lib/additional-charge-permissions';
+import { getRepairSessionRole } from '@/lib/repair-session';
 
 const DELIVERED_STATUSES = ['Despachado bueno', 'Despachado malo'];
 const RECEIVED_AT_FRONT_STATUS = 'Entregado a recepción';
@@ -28,6 +30,32 @@ export async function PATCH(
     const updates = await req.json();
 
     if (Object.keys(updates).length === 0) return NextResponse.json({ updated: 0 });
+
+    let currentCharges: string | null = null;
+    const changesCharges = Object.hasOwn(updates, 'cargosAdicionales');
+    if (changesCharges) {
+      const { data: current, error } = await supabase
+        .from('repairs').select('cargosAdicionales').eq('id', id).maybeSingle();
+      if (error) throw error;
+      if (!current) return NextResponse.json({ error: 'Reparación no encontrada.' }, { status: 404 });
+      currentCharges = current.cargosAdicionales;
+
+      let removesCharge: boolean;
+      try {
+        removesCharge = removesAdditionalCharge(currentCharges, updates.cargosAdicionales);
+      } catch {
+        return NextResponse.json({ error: 'No se pudo validar la lista de cargos adicionales.' }, { status: 400 });
+      }
+      if (removesCharge) {
+        const role = getRepairSessionRole(req);
+        if (!role) {
+          return NextResponse.json({ error: 'Vuelve a iniciar sesión para quitar un cargo adicional.' }, { status: 401 });
+        }
+        if (!canRemoveAdditionalCharge(role)) {
+          return NextResponse.json({ error: 'Caja no tiene permiso para quitar cargos adicionales.' }, { status: 403 });
+        }
+      }
+    }
 
     // Regla de negocio (2026-07-05): no se puede despachar un equipo que
     // el técnico aún no entregó a recepción. Solo cuando pasa por
@@ -97,8 +125,21 @@ export async function PATCH(
       }
     }
 
-    const { error } = await supabase.from('repairs').update(updateData).eq('id', id);
-    if (error) throw error;
+    const update = supabase.from('repairs').update(updateData).eq('id', id);
+    if (changesCharges) {
+      // No sobrescribir un cargo añadido entre la lectura y la escritura.
+      const unchanged = currentCharges === null
+        ? update.is('cargosAdicionales', null)
+        : update.eq('cargosAdicionales', currentCharges);
+      const { data, error } = await unchanged.select('id').maybeSingle();
+      if (error) throw error;
+      if (!data) {
+        return NextResponse.json({ error: 'Los cargos cambiaron. Actualiza la orden e inténtalo de nuevo.' }, { status: 409 });
+      }
+    } else {
+      const { error } = await update;
+      if (error) throw error;
+    }
 
     return NextResponse.json({ updated: 1 });
   } catch (error: any) {
