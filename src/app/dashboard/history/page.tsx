@@ -8,6 +8,8 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Search, Database, Eye, X, Pencil, Plus, Trash2, Save, Loader2, ExternalLink } from "lucide-react";
 import { Repair } from "@/lib/types";
+import { useAuth } from "@/context/AuthContext";
+import { canRemoveAdditionalCharge } from "@/lib/additional-charge-permissions";
 import { formatDateTimeCompact } from "@/lib/date";
 import RepairDetailModal from "@/components/RepairDetailModal";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -41,6 +43,9 @@ function MobileQuickEdit({
   onSaved: (updated: Repair) => void;
   onOpenFullModal: () => void;
 }) {
+  const { user } = useAuth();
+  const canRemoveCargo = (id: number) =>
+    canRemoveAdditionalCharge(user?.role) || !repair.cargosAdicionales?.some(c => c.id === id);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [costo, setCosto] = useState<string>(String(repair.costo || 0));
@@ -95,6 +100,7 @@ function MobileQuickEdit({
   };
 
   const removeCargo = (id: number) => {
+    if (!canRemoveCargo(id)) return;
     setCargos(prev => prev.filter(c => c.id !== id));
   };
 
@@ -369,14 +375,16 @@ function MobileQuickEdit({
                   <div key={c.id} className="flex items-center gap-2 text-xs bg-white border border-slate-200 rounded-md px-2 py-1.5">
                     <div className="flex-1 truncate">{c.desc}</div>
                     <div className="font-bold text-slate-700 shrink-0">RD$ {c.monto.toLocaleString()}</div>
-                    <button
-                      type="button"
-                      onClick={() => removeCargo(c.id)}
-                      className="text-slate-400 hover:text-red-500 shrink-0"
-                      aria-label="Quitar cargo"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
+                    {canRemoveCargo(c.id) && (
+                      <button
+                        type="button"
+                        onClick={() => removeCargo(c.id)}
+                        className="text-slate-400 hover:text-red-500 shrink-0"
+                        aria-label="Quitar cargo"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>

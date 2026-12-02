@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { canRemoveAdditionalCharge } from "@/lib/additional-charge-permissions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -83,6 +84,9 @@ function EditFacturaModal({ repair, onSave, onCancel }: {
   onSave: (data: { trabajoARealizar: string; costo: number; cargosAdicionales: { id: number; desc: string; monto: number }[] }) => void;
   onCancel: () => void;
 }) {
+  const { user } = useAuth();
+  const canRemoveCargo = (id: number) =>
+    canRemoveAdditionalCharge(user?.role) || !repair.cargosAdicionales?.some(c => c.id === id);
   const [trabajo, setTrabajo] = useState(repair.trabajoARealizar || "");
   const [costo, setCosto] = useState(repair.costo ?? 0);
   const [cargos, setCargos] = useState<{ id: number; desc: string; monto: number }[]>(repair.cargosAdicionales || []);
@@ -165,7 +169,9 @@ function EditFacturaModal({ repair, onSave, onCancel }: {
                         <span className="text-slate-700">{c.desc} — <strong>RD$ {c.monto.toLocaleString("en-US", { minimumFractionDigits: 2 })}</strong></span>
                         <div className="flex gap-1">
                           <button onClick={() => { setEditingId(c.id); setEditDesc(c.desc); setEditMonto(String(c.monto)); }} className="text-slate-400 hover:text-slate-600"><Pencil className="h-3.5 w-3.5" /></button>
-                          <button onClick={() => setCargos(prev => prev.filter(x => x.id !== c.id))} className="text-red-400 hover:text-red-600"><Trash2 className="h-3.5 w-3.5" /></button>
+                          {canRemoveCargo(c.id) && (
+                            <button type="button" aria-label="Quitar cargo adicional" onClick={() => setCargos(prev => prev.filter(x => x.id !== c.id))} className="text-red-400 hover:text-red-600"><Trash2 className="h-3.5 w-3.5" /></button>
+                          )}
                         </div>
                       </div>
                     )}
@@ -303,11 +309,16 @@ export default function TechnicianPage() {
   const handleSaveEditFactura = async (data: { trabajoARealizar: string; costo: number; cargosAdicionales: { id: number; desc: string; monto: number }[] }) => {
     if (!editFacturaRepair) return;
     try {
-      await fetch(`/api/repairs/${editFacturaRepair.id}`, {
+      const res = await fetch(`/api/repairs/${editFacturaRepair.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       });
+      if (!res.ok) {
+        const result = await res.json().catch(() => ({}));
+        toast.error(result.error || "Error al guardar factura");
+        return;
+      }
       toast.success("Factura actualizada");
       setEditFacturaRepair(null);
       loadRepairs();
