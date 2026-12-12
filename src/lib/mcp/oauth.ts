@@ -193,6 +193,7 @@ function extraRedirectHosts(): string[] {
 }
 
 export function isAllowedRedirectUri(uri: string): boolean {
+  if (uri === 'https://claude.ai/api/mcp/auth_callback') return true;
   let url: URL;
   try {
     url = new URL(uri);

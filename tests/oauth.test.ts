@@ -156,6 +156,18 @@ async function run() {
   );
   assert.equal(meta.status, 201);
 
+  const claude = await handleRegister(
+    jsonRequest('/oauth/register', {
+      client_name: 'Claude',
+      redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
+      token_endpoint_auth_method: 'none',
+    })
+  );
+  assert.equal(claude.status, 201);
+  assert.equal(isAllowedRedirectUri('https://claude.ai/other'), false);
+  assert.equal(isAllowedRedirectUri('https://claude.ai.evil.com/api/mcp/auth_callback'), false);
+  assert.equal(isAllowedRedirectUri('https://claude.ai/api/mcp/auth_callback?next=elsewhere'), false);
+
   const evil = await handleRegister(
     jsonRequest('/oauth/register', {
       client_name: 'Evil',
