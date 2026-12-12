@@ -222,6 +222,28 @@ async function run() {
   const wrong = await handleAuthorize(formRequest('/oauth/authorize', new URLSearchParams({ ...fields, password: 'no' })));
   assert.match(await wrong.text(), /Clave incorrecta/);
 
+  const claudeClient = await claude.json();
+  const password = randomBytes(32).toString('base64url');
+  const claudeFields = {
+    ...fields,
+    client_id: claudeClient.client_id,
+    redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+    password,
+  };
+  delete process.env.MCP_OAUTH_CLAUDE_PASSWORD;
+  const authorizeClaude = () => handleAuthorize(
+    formRequest('/oauth/authorize', new URLSearchParams(claudeFields))
+  );
+  assert.match(await (await authorizeClaude()).text(), /Clave incorrecta/);
+  process.env.MCP_OAUTH_CLAUDE_PASSWORD = password;
+  const claudeApproval = await authorizeClaude();
+  assert.equal(claudeApproval.status, 303);
+  assert.ok(new URL(claudeApproval.headers.get('location') || '').searchParams.has('code'));
+  const otherClient = await handleAuthorize(
+    formRequest('/oauth/authorize', new URLSearchParams({ ...fields, password }))
+  );
+  assert.match(await otherClient.text(), /Clave incorrecta/);
+
   const approved = await handleAuthorize(
     formRequest('/oauth/authorize', new URLSearchParams({ ...fields, password: process.env.MCP_OAUTH_PASSWORD || '' }))
   );
