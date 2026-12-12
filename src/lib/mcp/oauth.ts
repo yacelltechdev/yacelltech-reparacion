@@ -155,6 +155,8 @@ export function canonicalResource(value: string): string | null {
   return `${url.protocol}//${url.host}${path}`;
 }
 
+const CLAUDE_CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
+
 const REDIRECT_HOSTS = [
   'chatgpt.com',
   '*.chatgpt.com',
@@ -193,7 +195,7 @@ function extraRedirectHosts(): string[] {
 }
 
 export function isAllowedRedirectUri(uri: string): boolean {
-  if (uri === 'https://claude.ai/api/mcp/auth_callback') return true;
+  if (uri === CLAUDE_CALLBACK) return true;
   let url: URL;
   try {
     url = new URL(uri);
@@ -956,8 +958,10 @@ export async function handleAuthorize(req: Request): Promise<Response> {
     );
   }
 
-  const expected = oauthPassword() as string;
-  if (!password || !passwordsMatch(password, expected)) {
+  const claudePassword = process.env.MCP_OAUTH_CLAUDE_PASSWORD;
+  const matchesClaude = input.redirectUri === CLAUDE_CALLBACK &&
+    !!claudePassword && passwordsMatch(password, claudePassword);
+  if (!password || (!matchesClaude && !passwordsMatch(password, oauthPassword() as string))) {
     recordFailure(ip);
     return htmlPage(
       authorizeForm(
