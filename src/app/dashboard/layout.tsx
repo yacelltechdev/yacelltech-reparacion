@@ -24,7 +24,7 @@ import {
   X,
   ChevronRight,
 } from "lucide-react";
-import { Repair } from "@/lib/types";
+import { usePolling } from "@/lib/use-polling";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -95,21 +95,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   // Polling del contador de equipos en "Entregado a recepción" para el badge
   // del sidebar. Solo activo para roles que ven la Bandeja (admin/caja).
-  useEffect(() => {
-    if (!user || (user.role !== "admin" && user.role !== "caja")) return;
-    const fetchCount = async () => {
-      try {
-        const res = await fetch("/api/repairs?status=" + encodeURIComponent("Entregado a recepción"));
-        const data: Repair[] = await res.json();
-        setEntregaRecepcionCount(Array.isArray(data) ? data.length : 0);
-      } catch {
-        // Silencioso: el badge solo es informativo
-      }
-    };
-    fetchCount();
-    const interval = setInterval(fetchCount, 8000);
-    return () => clearInterval(interval);
-  }, [user]);
+  // 2026-12-13: pide solo el número (count_only), cada 30 s y solo con la
+  // pestaña visible. Antes bajaba todas las filas cada 8 s.
+  const showsBadge = !!user && (user.role === "admin" || user.role === "caja");
+  usePolling(async () => {
+    if (!showsBadge) return;
+    try {
+      const res = await fetch("/api/repairs?count_only=true&status=" + encodeURIComponent("Entregado a recepción"));
+      const data: { total?: number } = await res.json();
+      setEntregaRecepcionCount(typeof data.total === "number" ? data.total : 0);
+    } catch {
+      // Silencioso: el badge solo es informativo
+    }
+  }, 30000, [showsBadge]);
 
   if (!user) return null;
 

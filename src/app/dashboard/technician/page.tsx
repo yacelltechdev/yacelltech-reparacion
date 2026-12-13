@@ -10,6 +10,7 @@ import { Repair } from "@/lib/types";
 import { todayRD, formatDateShort } from "@/lib/date";
 import { toast } from "sonner";
 import { playNewRepairSound } from "@/lib/sound";
+import { usePolling } from "@/lib/use-polling";
 
 function ChequeoModal({ repair, onSave, onCancel }: { repair: Repair; onSave: (data: { trabajoARealizar: string; costo: number }) => void; onCancel: () => void }) {
   const [trabajo, setTrabajo] = useState(repair.trabajoARealizar || "");
@@ -244,14 +245,15 @@ export default function TechnicianPage() {
   const knownIds = useRef<Set<number>>(new Set());
   const isFirstLoad = useRef(true);
 
+  // 2026-12-13: cada 15 s con la pestaña visible y cada 60 s en segundo plano
+  // (antes 10 s siempre). El aviso de equipo nuevo sigue llegando.
+  usePolling(() => loadRepairs(), 15000, [user], { hiddenIntervalMs: 60000 });
+
   useEffect(() => {
-    loadRepairs();
-    const interval = setInterval(loadRepairs, 10000);
     fetch("/api/config/tecnico_diagnostico_enabled")
       .then(r => r.json())
       .then(d => setDiagnosticoEnabled(d.value === "true"))
       .catch(() => {});
-    return () => clearInterval(interval);
   }, [user]);
 
   const loadRepairs = async () => {

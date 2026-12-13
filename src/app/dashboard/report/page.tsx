@@ -9,6 +9,7 @@ import { DollarSign, RefreshCcw, PackageCheck, PackageX, Download, Lock, Chevron
 import { Repair } from "@/lib/types";
 import { cierreBlockReasonRD, cierreDateRangeRD, cuadreDateRD, formatDateTimeShort, todayRD } from "@/lib/date";
 import { useAuth } from "@/context/AuthContext";
+import { usePolling } from "@/lib/use-polling";
 
 const totalCosto = (r: Repair) =>
   (r.costo || 0) + (r.cargosAdicionales?.reduce((a, c) => a + c.monto, 0) || 0);
@@ -126,10 +127,8 @@ export default function ReportPage() {
     loadAll();
   }, [date]);
 
-  useEffect(() => {
-    const interval = setInterval(() => loadRepairs(date), 15000);
-    return () => clearInterval(interval);
-  }, [date]);
+  // 2026-12-13: refresco cada 30 s y solo con la pestaña visible (antes 15 s siempre).
+  usePolling(() => loadRepairs(date), 30000, [date], { immediate: false });
 
   const loadAll = async () => {
     await Promise.all([loadRepairs(date), loadCierres(), loadEnRecepcion()]);
@@ -147,10 +146,7 @@ export default function ReportPage() {
     }
   };
 
-  useEffect(() => {
-    const interval = setInterval(loadEnRecepcion, 10000);
-    return () => clearInterval(interval);
-  }, []);
+  usePolling(() => loadEnRecepcion(), 30000, [], { immediate: false });
 
   const loadRepairs = async (targetDate = date) => {
     try {

@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { useState, useRef } from "react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { startReadyAlarm, startChequeoAlarm } from "@/lib/sound";
 import RepairDetailModal from "@/components/RepairDetailModal";
+import { usePolling } from "@/lib/use-polling";
 
 const formatTime = (iso: string) => formatDateTimeCompact(iso);
 
@@ -136,11 +137,9 @@ export default function InboxPage() {
   const [readyAlerts, setReadyAlerts] = useState<Repair[]>([]);
   const [entregaRecepcionAlerts, setEntregaRecepcionAlerts] = useState<Repair[]>([]);
 
-  useEffect(() => {
-    loadRepairs();
-    const interval = setInterval(loadRepairs, 10000);
-    return () => clearInterval(interval);
-  }, []);
+  // 2026-12-13: cada 15 s con la pestaña visible y cada 60 s en segundo plano
+  // (antes 10 s siempre). Las alarmas siguen sonando en segundo plano.
+  usePolling(() => loadRepairs(), 15000, [], { hiddenIntervalMs: 60000 });
 
   const loadRepairs = async () => {
     try {

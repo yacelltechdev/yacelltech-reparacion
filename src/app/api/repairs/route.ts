@@ -16,48 +16,68 @@ export async function GET(req: Request) {
     const page    = Math.max(1, parseInt(searchParams.get("page") || "1"));
     const limit   = parseInt(searchParams.get("limit") || "0");
 
-    let query = supabase.from('repairs').select('*', { count: 'exact' });
+    const countOnly = searchParams.get("count_only") === "true";
 
-    if (active) {
-      query = query.in('status', ["En chequeo", "En reparación", "Listo para entregar", "No se pudo reparar", "Entregado a recepción"]);
-    }
+    // 2026-12-13: los equipos archivados en la bóveda se excluyen con un
+    // anti-join en la misma consulta (boveda_equipos.repair_id → repairs.id),
+    // en vez de bajar toda la tabla boveda_equipos en cada llamada y mandar la
+    // lista de ids en la URL. Si el anti-join falla, se usa el método anterior.
+    const buildQuery = (antiJoin: boolean, excludeIds: number[] = []) => {
+      const embed = !includeArchived && antiJoin ? ', boveda_equipos(id)' : '';
+      let query = countOnly
+        ? supabase.from('repairs').select(`id${embed}`, { count: 'exact', head: true })
+        : supabase.from('repairs').select(`*${embed}`, limit > 0 ? { count: 'exact' } : undefined);
 
-    // Excluir por defecto los repairs archivados en la bóveda. Para incluirlos
-    // (ej. desde la página de archivar o auditoría), pasar include_archived=true.
-    // El opt-out es explícito: por seguridad, ningún endpoint existente ve
-    // bóveda sin pedirlo.
-    if (!includeArchived) {
-      const { data: bovedaIds } = await supabase
-        .from('boveda_equipos')
-        .select('repair_id');
-      const ids = (bovedaIds || []).map((b: any) => b.repair_id);
-      if (ids.length > 0) {
-        // .not('id', 'in', `(${ids.join(',')})`) — defensivo: si la bóveda
-        // está vacía, no aplicamos filtro (PostgREST no acepta IN vacío).
-        query = query.not('id', 'in', `(${ids.join(',')})`);
+      if (active) {
+        query = query.in('status', ["En chequeo", "En reparación", "Listo para entregar", "No se pudo reparar", "Entregado a recepción"]);
       }
-    }
-    if (q) {
-      query = query.or(`codigo.ilike.%${q}%,cliente.ilike.%${q}%,telefono.ilike.%${q}%,modelo.ilike.%${q}%,marca.ilike.%${q}%,serie.ilike.%${q}%`);
-    }
-    if (status)        query = query.eq('status', status);
-    if (tecnico)       query = query.ilike('tecnico', tecnico.trim());
-    if (desde)         query = query.gte('fecha', desde);
-    if (hasta)         query = query.lte('fecha', hasta + 'T23:59:59');
-    if (despachoDesde) query = query.gte('fecha_despacho', despachoDesde);
-    if (despachoHasta) query = query.lte('fecha_despacho', despachoHasta + 'T23:59:59');
 
-    query = query.order('id', { ascending: false });
+      // Excluir por defecto los repairs archivados en la bóveda. Para incluirlos
+      // (ej. desde la página de archivar o auditoría), pasar include_archived=true.
+      // El opt-out es explícito: por seguridad, ningún endpoint existente ve
+      // bóveda sin pedirlo.
+      if (!includeArchived) {
+        if (antiJoin) {
+          query = query.is('boveda_equipos', null);
+        } else if (excludeIds.length > 0) {
+          // defensivo: si la bóveda está vacía, no aplicamos filtro
+          // (PostgREST no acepta IN vacío).
+          query = query.not('id', 'in', `(${excludeIds.join(',')})`);
+        }
+      }
+      if (q) {
+        query = query.or(`codigo.ilike.%${q}%,cliente.ilike.%${q}%,telefono.ilike.%${q}%,modelo.ilike.%${q}%,marca.ilike.%${q}%,serie.ilike.%${q}%`);
+      }
+      if (status)        query = query.eq('status', status);
+      if (tecnico)       query = query.ilike('tecnico', tecnico.trim());
+      if (desde)         query = query.gte('fecha', desde);
+      if (hasta)         query = query.lte('fecha', hasta + 'T23:59:59');
+      if (despachoDesde) query = query.gte('fecha_despacho', despachoDesde);
+      if (despachoHasta) query = query.lte('fecha_despacho', despachoHasta + 'T23:59:59');
 
-    if (limit > 0) {
-      const from = (page - 1) * limit;
-      query = query.range(from, from + limit - 1);
+      query = query.order('id', { ascending: false });
+
+      if (limit > 0 && !countOnly) {
+        const from = (page - 1) * limit;
+        query = query.range(from, from + limit - 1);
+      }
+      return query;
+    };
+
+    let result = await buildQuery(true);
+    if (result.error && !includeArchived) {
+      console.warn('[repairs] anti-join con boveda_equipos falló, uso el método anterior:', result.error.message);
+      const { data: bovedaIds } = await supabase.from('boveda_equipos').select('repair_id');
+      const ids = (bovedaIds || []).map((b: any) => b.repair_id);
+      result = await buildQuery(false, ids);
     }
-
-    const { data, count, error } = await query;
+    const { data, count, error } = result;
     if (error) throw error;
 
-    const formatted = (data || []).map((r: any) => ({
+    // Solo el número, sin filas: para badges y contadores.
+    if (countOnly) return NextResponse.json({ total: count ?? 0 });
+
+    const formatted = (data || []).map(({ boveda_equipos: _boveda, ...r }: any) => ({
       ...r,
       checklist:         r.checklist         ? JSON.parse(r.checklist)         : null,
       patronArray:       r.patronArray        ? JSON.parse(r.patronArray)        : [],
