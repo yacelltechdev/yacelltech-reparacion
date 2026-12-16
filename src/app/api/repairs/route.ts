@@ -1,5 +1,15 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/db';
+import { createHash } from 'crypto';
+
+// Compara el If-None-Match del navegador con nuestro ETag (acepta W/ y listas).
+function etagMatches(ifNoneMatch: string | null, etag: string) {
+  if (!ifNoneMatch) return false;
+  return ifNoneMatch
+    .split(',')
+    .map(t => t.trim().replace(/^W\//, ''))
+    .some(t => t === etag || t === '*');
+}
 
 export async function GET(req: Request) {
   try {
@@ -84,7 +94,21 @@ export async function GET(req: Request) {
       cargosAdicionales: r.cargosAdicionales  ? JSON.parse(r.cargosAdicionales)  : [],
     }));
 
-    return NextResponse.json(limit > 0 ? { data: formatted, total: count } : formatted);
+    // 2026-12-16: la Bandeja pide esta lista cada 15 s y casi siempre llega
+    // igual (~600 equipos, ~0.5 MB). Con ETag el navegador manda If-None-Match
+    // y, si nada cambió, respondemos 304 sin cuerpo. Así baja el tráfico de
+    // salida de Vercel (Fast Origin Transfer) sin cambiar cómo se ve la app.
+    const body = JSON.stringify(limit > 0 ? { data: formatted, total: count } : formatted);
+    const etag = `"${createHash('sha1').update(body).digest('base64url')}"`;
+    const headers = {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'private, no-cache',
+      ETag: etag,
+    };
+    if (etagMatches(req.headers.get('if-none-match'), etag)) {
+      return new NextResponse(null, { status: 304, headers });
+    }
+    return new NextResponse(body, { status: 200, headers });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
