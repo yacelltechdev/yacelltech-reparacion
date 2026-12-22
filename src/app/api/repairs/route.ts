@@ -28,6 +28,31 @@ export async function GET(req: Request) {
 
     const countOnly = searchParams.get("count_only") === "true";
 
+    // 2026-12-22: la Bandeja (?active=true) y el Taller (?active=true&tecnico=X)
+    // piden la lista cada 15 s y casi siempre llega igual. Antes de bajarla
+    // de Supabase preguntamos su "huella" (función repairs_active_version,
+    // ver supabase/migrations/2026_12_22_repairs_active_version.sql). Si el
+    // navegador ya tiene esa versión respondemos 304 sin tocar la tabla.
+    // Si la función no existe o falla, seguimos como antes.
+    let versionEtag: string | null = null;
+    const isPlainActiveList = active && !countOnly && !includeArchived && limit <= 0
+      && !q && !status && !desde && !hasta && !despachoDesde && !despachoHasta;
+    if (isPlainActiveList) {
+      const { data: version, error: versionError } = await supabase
+        .rpc('repairs_active_version', { p_tecnico: tecnico.trim() || null });
+      if (!versionError && typeof version === 'string' && version) {
+        versionEtag = `"v-${version}"`;
+        if (etagMatches(req.headers.get('if-none-match'), versionEtag)) {
+          return new NextResponse(null, {
+            status: 304,
+            headers: { 'Cache-Control': 'private, no-cache', ETag: versionEtag },
+          });
+        }
+      } else if (versionError) {
+        console.warn('[repairs] repairs_active_version falló, bajo la lista completa:', versionError.message);
+      }
+    }
+
     // 2026-12-13: los equipos archivados en la bóveda se excluyen con un
     // anti-join en la misma consulta (boveda_equipos.repair_id → repairs.id),
     // en vez de bajar toda la tabla boveda_equipos en cada llamada y mandar la
@@ -99,7 +124,7 @@ export async function GET(req: Request) {
     // y, si nada cambió, respondemos 304 sin cuerpo. Así baja el tráfico de
     // salida de Vercel (Fast Origin Transfer) sin cambiar cómo se ve la app.
     const body = JSON.stringify(limit > 0 ? { data: formatted, total: count } : formatted);
-    const etag = `"${createHash('sha1').update(body).digest('base64url')}"`;
+    const etag = versionEtag ?? `"${createHash('sha1').update(body).digest('base64url')}"`;
     const headers = {
       'Content-Type': 'application/json',
       'Cache-Control': 'private, no-cache',
