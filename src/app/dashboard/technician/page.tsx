@@ -11,6 +11,7 @@ import { todayRD, formatDateShort } from "@/lib/date";
 import { toast } from "sonner";
 import { playNewRepairSound } from "@/lib/sound";
 import { usePolling } from "@/lib/use-polling";
+import { createVersionedFetcher } from "@/lib/versioned-fetch";
 
 function ChequeoModal({ repair, onSave, onCancel }: { repair: Repair; onSave: (data: { trabajoARealizar: string; costo: number }) => void; onCancel: () => void }) {
   const [trabajo, setTrabajo] = useState(repair.trabajoARealizar || "");
@@ -248,6 +249,8 @@ export default function TechnicianPage() {
   // 2026-12-13: cada 15 s con la pestaña visible y cada 60 s en segundo plano
   // (antes 10 s siempre). El aviso de equipo nuevo sigue llegando.
   usePolling(() => loadRepairs(), 15000, [user], { hiddenIntervalMs: 60000 });
+  // 2026-12-22: si la lista no cambió, el servidor responde 204 y se reusa la anterior.
+  const fetchActive = useRef(createVersionedFetcher<Repair[]>()).current;
 
   useEffect(() => {
     fetch("/api/config/tecnico_diagnostico_enabled")
@@ -261,12 +264,11 @@ export default function TechnicianPage() {
       const username = user?.username || "";
       const today = todayRD();
 
-      const [resActive, resHistory] = await Promise.all([
-        fetch(`/api/repairs?tecnico=${encodeURIComponent(username)}&active=true`),
+      const [active, resHistory] = await Promise.all([
+        fetchActive(`/api/repairs?tecnico=${encodeURIComponent(username)}&active=true`),
         fetch(`/api/repairs?tecnico=${encodeURIComponent(username)}&despacho_desde=${today}&despacho_hasta=${today}`)
       ]);
 
-      const active: Repair[] = await resActive.json();
       const historyData: Repair[] = await resHistory.json();
 
       if (!isFirstLoad.current) {

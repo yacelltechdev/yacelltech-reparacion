@@ -35,13 +35,23 @@ export async function GET(req: Request) {
     // navegador ya tiene esa versión respondemos 304 sin tocar la tabla.
     // Si la función no existe o falla, seguimos como antes.
     let versionEtag: string | null = null;
+    let listVersion: string | null = null;
     const isPlainActiveList = active && !countOnly && !includeArchived && limit <= 0
       && !q && !status && !desde && !hasta && !despachoDesde && !despachoHasta;
     if (isPlainActiveList) {
       const { data: version, error: versionError } = await supabase
         .rpc('repairs_active_version', { p_tecnico: tecnico.trim() || null });
       if (!versionError && typeof version === 'string' && version) {
+        listVersion = version;
         versionEtag = `"v-${version}"`;
+        // Encabezado propio (src/lib/versioned-fetch.ts): en producción el
+        // If-None-Match nunca coincidía (Vercel maneja el ETag por su cuenta).
+        if (req.headers.get('x-repairs-version') === version) {
+          return new NextResponse(null, {
+            status: 204,
+            headers: { 'Cache-Control': 'private, no-store', 'X-Repairs-Version': version },
+          });
+        }
         if (etagMatches(req.headers.get('if-none-match'), versionEtag)) {
           return new NextResponse(null, {
             status: 304,
@@ -125,11 +135,12 @@ export async function GET(req: Request) {
     // salida de Vercel (Fast Origin Transfer) sin cambiar cómo se ve la app.
     const body = JSON.stringify(limit > 0 ? { data: formatted, total: count } : formatted);
     const etag = versionEtag ?? `"${createHash('sha1').update(body).digest('base64url')}"`;
-    const headers = {
+    const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'Cache-Control': 'private, no-cache',
       ETag: etag,
     };
+    if (listVersion) headers['X-Repairs-Version'] = listVersion;
     if (etagMatches(req.headers.get('if-none-match'), etag)) {
       return new NextResponse(null, { status: 304, headers });
     }

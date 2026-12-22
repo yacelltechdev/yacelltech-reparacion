@@ -13,6 +13,7 @@ import { useAuth } from "@/context/AuthContext";
 import { startReadyAlarm, startChequeoAlarm } from "@/lib/sound";
 import RepairDetailModal from "@/components/RepairDetailModal";
 import { usePolling } from "@/lib/use-polling";
+import { createVersionedFetcher } from "@/lib/versioned-fetch";
 
 const formatTime = (iso: string) => formatDateTimeCompact(iso);
 
@@ -140,11 +141,12 @@ export default function InboxPage() {
   // 2026-12-13: cada 15 s con la pestaña visible y cada 60 s en segundo plano
   // (antes 10 s siempre). Las alarmas siguen sonando en segundo plano.
   usePolling(() => loadRepairs(), 15000, [], { hiddenIntervalMs: 60000 });
+  // 2026-12-22: si la lista no cambió, el servidor responde 204 y se reusa la anterior.
+  const fetchActive = useRef(createVersionedFetcher<Repair[]>()).current;
 
   const loadRepairs = async () => {
     try {
-      const res = await fetch("/api/repairs?active=true");
-      const active: Repair[] = await res.json();
+      const active: Repair[] = await fetchActive("/api/repairs?active=true");
 
       if (!isFirstLoad.current) {
         const nowReady = active.filter(r =>
